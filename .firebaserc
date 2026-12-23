@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "resounding-realm-l40px",
+    "production": "resounding-realm-l40px"
+  }
+}

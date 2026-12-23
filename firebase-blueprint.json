@@ -1,0 +1,166 @@
+{
+  "entities": {
+    "CaptureItem": {
+      "title": "CaptureItem",
+      "description": "A structured task, event, bill, or reminder extracted from raw user input (text, image, PDF, voice, or shared content).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner",
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "description": "Short actionable title",
+          "maxLength": 200
+        },
+        "kind": {
+          "type": "string",
+          "description": "Category of the captured item",
+          "enum": ["event", "task", "bill", "reminder"]
+        },
+        "status": {
+          "type": "string",
+          "description": "Completion state",
+          "enum": ["active", "done", "archived"]
+        },
+        "urgency": {
+          "type": "string",
+          "description": "Priority level inferred by AI or edited by user",
+          "enum": ["urgent", "soon", "relaxed"]
+        },
+        "date": {
+          "type": "string",
+          "description": "Target calendar date in YYYY-MM-DD format or empty string",
+          "maxLength": 10,
+          "pattern": "^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$"
+        },
+        "time": {
+          "type": "string",
+          "description": "Start time in HH:MM 24h format or empty string",
+          "maxLength": 5,
+          "pattern": "^(|[0-2][0-9]:[0-5][0-9])$"
+        },
+        "endTime": {
+          "type": "string",
+          "description": "Optional end time in HH:MM 24h format or empty string",
+          "maxLength": 5,
+          "pattern": "^(|[0-2][0-9]:[0-5][0-9])$"
+        },
+        "locationOrLink": {
+          "type": "string",
+          "description": "Location, meeting URL, or document link",
+          "maxLength": 500
+        },
+        "summary": {
+          "type": "string",
+          "description": "Concise extracted summary without filler",
+          "maxLength": 1000
+        },
+        "rawInput": {
+          "type": "string",
+          "description": "Original raw text or transcript snippet",
+          "maxLength": 4000
+        },
+        "sourceType": {
+          "type": "string",
+          "description": "Input channel used to capture this item",
+          "enum": ["text", "image", "pdf", "voice", "share"]
+        },
+        "subtasks": {
+          "type": "array",
+          "description": "Optional checklist of sub-tasks broken down from larger tasks",
+          "maxItems": 30,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "maxLength": 64 },
+              "title": { "type": "string", "maxLength": 200 },
+              "done": { "type": "boolean" }
+            },
+            "required": ["id", "title", "done"]
+          }
+        },
+        "reminderOffsets": {
+          "type": "array",
+          "description": "Selected proactive reminder offsets (e.g. H-2, H-1, Pagi H)",
+          "maxItems": 5,
+          "items": { "type": "string", "maxLength": 32 }
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "kind",
+        "status",
+        "urgency",
+        "date",
+        "time",
+        "endTime",
+        "locationOrLink",
+        "summary",
+        "rawInput",
+        "sourceType",
+        "subtasks",
+        "reminderOffsets",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPreference": {
+      "title": "UserPreference",
+      "description": "Per-user reminder and morning briefing settings.",
+      "type": "object",
+      "properties": {
+        "morningBriefingTime": {
+          "type": "string",
+          "description": "Preferred daily morning briefing time (HH:MM)",
+          "maxLength": 5,
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$"
+        },
+        "notificationsEnabled": {
+          "type": "boolean",
+          "description": "Whether browser proactive reminders are enabled"
+        },
+        "defaultReminders": {
+          "type": "array",
+          "description": "Default reminder offsets applied to new captures",
+          "maxItems": 5,
+          "items": { "type": "string", "maxLength": 32 }
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp"
+        }
+      },
+      "required": [
+        "morningBriefingTime",
+        "notificationsEnabled",
+        "defaultReminders",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/captures/{captureId}": {
+      "schema": "CaptureItem",
+      "description": "Captured tasks, events, bills, and reminders owned by individual authenticated users."
+    },
+    "/preferences/{userId}": {
+      "schema": "UserPreference",
+      "description": "Per-user reminder and morning briefing preferences keyed by Firebase Auth UID."
+    }
+  }
+}

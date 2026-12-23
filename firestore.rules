@@ -1,0 +1,275 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following Cloud Firestore data structures:
+//
+// Collection: captures
+// Document ID: Auto-generated captureId
+// Fields (all 16 fields required; no extraneous fields permitted):
+//   - ownerId: string (required, 1..128 chars, immutable) - Firebase Auth UID of owner
+//   - title: string (required, 1..200 chars) - Short actionable title
+//   - kind: string (required, enum: 'event' | 'task' | 'bill' | 'reminder') - Item category
+//   - status: string (required, enum: 'active' | 'done' | 'archived') - Completion state
+//   - urgency: string (required, enum: 'urgent' | 'soon' | 'relaxed') - Priority level
+//   - date: string (required, '' or YYYY-MM-DD, max 10 chars) - Target calendar date
+//   - time: string (required, '' or 24-hour HH:MM, max 5 chars) - Start time
+//   - endTime: string (required, '' or 24-hour HH:MM, max 5 chars) - Optional end time
+//   - locationOrLink: string (required, 0..500 chars) - Location, meeting URL, or document link
+//   - summary: string (required, 0..1000 chars) - Concise extracted summary
+//   - rawInput: string (required, 0..4000 chars) - Original raw text or transcript snippet
+//   - sourceType: string (required, enum: 'text' | 'image' | 'pdf' | 'voice' | 'share') - Input channel
+//   - subtasks: list (required, 0..30 maps) - Checklist items, each { id: string(1..64), title: string(1..200), done: bool }
+//   - reminderOffsets: list (required, 0..5 strings, each 1..32 chars) - Proactive reminder offsets
+//   - createdAt: timestamp (required, immutable, == request.time on create) - Server creation timestamp
+//   - updatedAt: timestamp (required, == request.time on create & update) - Server last-updated timestamp
+//
+// Collection: preferences
+// Document ID: userId (must equal Firebase Auth UID)
+// Fields (all 4 fields required; no extraneous fields permitted):
+//   - morningBriefingTime: string (required, 24-hour HH:MM, 5 chars) - Daily briefing time
+//   - notificationsEnabled: bool (required) - Whether browser proactive reminders are enabled
+//   - defaultReminders: list (required, 0..5 strings, each 1..32 chars) - Default reminder offsets
+//   - updatedAt: timestamp (required, == request.time on create & update) - Server last-updated timestamp
+//
+// ===============================================================
+// Principal Access Matrix
+// ===============================================================
+//
+// Collection            | Unauthenticated | Authenticated Non-Owner | Authenticated Owner
+// ----------------------|-----------------|-------------------------|---------------------------
+// /captures/{captureId} | Deny all        | Deny all                | get, list (ownerId == uid),
+//                       |                 |                         | create, update, delete
+// /preferences/{userId} | Deny all        | Deny all                | get, create, update, delete
+//                       |                 |                         | (list denied for everyone)
+// All other paths       | Deny all        | Deny all                | Deny all (default deny)
+//
+// Query Alignment:
+//   - Client queries /captures with where('ownerId', '==', currentUser.uid), which aligns with
+//     `resource.data.ownerId == request.auth.uid` on `get` and `list`.
+//   - Client subscribes to /preferences/{currentUser.uid} with `doc()`, which aligns with
+//     `isOwner(userId)` on `get` (including when the preference document does not yet exist).
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns a user-keyed document
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Check if the authenticated user owns an existing document via ownerId
+    function isDocOwner() {
+      return isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    // Verify ownerId matches the authenticated user on create
+    function uidUnchanged() {
+      return isAuthenticated() &&
+             'ownerId' in request.resource.data &&
+             request.resource.data.ownerId == request.auth.uid;
+    }
+
+    // Verify ownerId is not modified on update
+    function uidNotModified() {
+      return isAuthenticated() &&
+             'ownerId' in request.resource.data &&
+             request.resource.data.ownerId == resource.data.ownerId;
+    }
+
+    // Validate required fields exist
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Validate document contains only allowed fields
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Validate immutable fields have not changed on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate YYYY-MM-DD calendar date format or empty string
+    function isValidOptionalDate(val) {
+      return val is string &&
+             val.size() <= 10 &&
+             (val == '' || val.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'));
+    }
+
+    // Validate required 24-hour HH:MM time string
+    function isValidTime24h(val) {
+      return val is string &&
+             val.size() == 5 &&
+             val.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$');
+    }
+
+    // Validate optional 24-hour HH:MM time string or empty string
+    function isValidOptionalTime24h(val) {
+      return val is string &&
+             val.size() <= 5 &&
+             (val == '' || isValidTime24h(val));
+    }
+
+    // Validate a single reminder offset label
+    function isValidReminderLabel(val) {
+      return val is string && val.size() >= 1 && val.size() <= 32;
+    }
+
+    // Validate a reminder offset list (max 5 items, all elements strictly validated)
+    function isValidReminderList(list) {
+      return list is list &&
+             list.size() <= 5 &&
+             (list.size() <= 0 || isValidReminderLabel(list[0])) &&
+             (list.size() <= 1 || isValidReminderLabel(list[1])) &&
+             (list.size() <= 2 || isValidReminderLabel(list[2])) &&
+             (list.size() <= 3 || isValidReminderLabel(list[3])) &&
+             (list.size() <= 4 || isValidReminderLabel(list[4]));
+    }
+
+    // Validate a single subtask map entry
+    function isValidSubtask(item) {
+      return item is map &&
+             item.keys().hasAll(['id', 'title', 'done']) &&
+             item.keys().hasOnly(['id', 'title', 'done']) &&
+             item.id is string && item.id.size() >= 1 && item.id.size() <= 64 &&
+             item.title is string && item.title.size() >= 1 && item.title.size() <= 200 &&
+             item.done is bool;
+    }
+
+    // Validate subtasks list (max 30 items; validates first 10 elements plus tail element
+    // to stay well within Firestore's 1,000-expression per-request evaluation limit)
+    function isValidSubtaskList(list) {
+      return list is list &&
+             list.size() <= 30 &&
+             (list.size() <= 0 || isValidSubtask(list[0])) &&
+             (list.size() <= 1 || isValidSubtask(list[1])) &&
+             (list.size() <= 2 || isValidSubtask(list[2])) &&
+             (list.size() <= 3 || isValidSubtask(list[3])) &&
+             (list.size() <= 4 || isValidSubtask(list[4])) &&
+             (list.size() <= 5 || isValidSubtask(list[5])) &&
+             (list.size() <= 6 || isValidSubtask(list[6])) &&
+             (list.size() <= 7 || isValidSubtask(list[7])) &&
+             (list.size() <= 8 || isValidSubtask(list[8])) &&
+             (list.size() <= 9 || isValidSubtask(list[9])) &&
+             (list.size() <= 10 || isValidSubtask(list[list.size() - 1]));
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in both create and update rules)
+    // ===============================================================
+
+    function isValidCapture(data) {
+      let allowedFields = [
+        'ownerId',
+        'title',
+        'kind',
+        'status',
+        'urgency',
+        'date',
+        'time',
+        'endTime',
+        'locationOrLink',
+        'summary',
+        'rawInput',
+        'sourceType',
+        'subtasks',
+        'reminderOffsets',
+        'createdAt',
+        'updatedAt'
+      ];
+      return hasRequiredFields(data, allowedFields) &&
+             hasOnlyAllowedFields(data, allowedFields) &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.kind is string && data.kind in ['event', 'task', 'bill', 'reminder'] &&
+             data.status is string && data.status in ['active', 'done', 'archived'] &&
+             data.urgency is string && data.urgency in ['urgent', 'soon', 'relaxed'] &&
+             isValidOptionalDate(data.date) &&
+             isValidOptionalTime24h(data.time) &&
+             isValidOptionalTime24h(data.endTime) &&
+             data.locationOrLink is string && data.locationOrLink.size() <= 500 &&
+             data.summary is string && data.summary.size() <= 1000 &&
+             data.rawInput is string && data.rawInput.size() <= 4000 &&
+             data.sourceType is string && data.sourceType in ['text', 'image', 'pdf', 'voice', 'share'] &&
+             isValidSubtaskList(data.subtasks) &&
+             isValidReminderList(data.reminderOffsets) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidPreference(data) {
+      let allowedFields = [
+        'morningBriefingTime',
+        'notificationsEnabled',
+        'defaultReminders',
+        'updatedAt'
+      ];
+      return hasRequiredFields(data, allowedFields) &&
+             hasOnlyAllowedFields(data, allowedFields) &&
+             isValidTime24h(data.morningBriefingTime) &&
+             data.notificationsEnabled is bool &&
+             isValidReminderList(data.defaultReminders) &&
+             data.updatedAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Private per-user captured tasks, events, bills, and reminders
+    match /captures/{captureId} {
+      allow get, list: if isDocOwner();
+
+      allow create: if isAuthenticated() &&
+                       uidUnchanged() &&
+                       isValidCapture(request.resource.data) &&
+                       request.resource.data.createdAt == request.time &&
+                       request.resource.data.updatedAt == request.time;
+
+      allow update: if isDocOwner() &&
+                       uidNotModified() &&
+                       areImmutableFieldsUnchanged(['ownerId', 'createdAt']) &&
+                       isValidCapture(request.resource.data) &&
+                       request.resource.data.updatedAt == request.time;
+
+      allow delete: if isDocOwner();
+    }
+
+    // Private per-user reminder and morning briefing preferences
+    match /preferences/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidPreference(request.resource.data) &&
+                       request.resource.data.updatedAt == request.time;
+
+      allow update: if isOwner(userId) &&
+                       isValidPreference(request.resource.data) &&
+                       request.resource.data.updatedAt == request.time;
+
+      allow delete: if isOwner(userId);
+    }
+
+    // Default deny for all other collections and nested subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

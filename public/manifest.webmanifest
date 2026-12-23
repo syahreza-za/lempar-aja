@@ -1,0 +1,53 @@
+{
+  "name": "LemparAja — Universal Capture Hub",
+  "short_name": "LemparAja",
+  "description": "Lempar teks, screenshot, PDF, atau suara — AI otomatis merapikannya jadi jadwal, sub-tugas, dan pengingat anti-lupa.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#FAF8F5",
+  "theme_color": "#D95D39",
+  "lang": "id",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Rekam Suara Cepat",
+      "short_name": "Rekam",
+      "description": "Langsung buka mode brain-dump suara sekali tekan",
+      "url": "/?mode=voice",
+      "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+    },
+    {
+      "name": "Lempar Info Baru",
+      "short_name": "Lempar",
+      "description": "Buka kotak tangkap cepat",
+      "url": "/?mode=capture",
+      "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+    }
+  ],
+  "share_target": {
+    "action": "/share-target",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "media",
+          "accept": ["image/*", "application/pdf", "audio/*"]
+        }
+      ]
+    }
+  }
+}
